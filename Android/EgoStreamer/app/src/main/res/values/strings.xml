@@ -1,11 +1,21 @@
 <resources>
     <string name="app_name">EgoStreamer</string>
-    <string name="status_disconnected">Disconnected</string>
-    <string name="status_connected">Connected</string>
-    <string name="scan_qr">Scan QR</string>
-    <string name="start_streaming">Start</string>
-    <string name="stop_streaming">Stop</string>
-    <string name="ws_url_hint">ws://host:8080/ws</string>
-    <string name="scan_server_prompt">Scan the server QR code</string>
-    <string name="scan_required_message">Scan a QR code to set the server before starting.</string>
+    <string name="scan_qr">SCAN QR</string>
+    <string name="start_streaming">START</string>
+    <string name="stop_streaming">STOP</string>
+    <string name="stop_confirm">TAP AGAIN TO STOP</string>
+    <string name="scan_server_prompt">Scan the QR code on the CognitiveEMS screen</string>
+    <string name="scan_required_message">Scan the server QR code before starting.</string>
+    <string name="scan_invalid">That QR code is not a CognitiveEMS server address.</string>
+    <string name="step_scan">STEP 1 OF 2</string>
+    <string name="step_start">STEP 2 OF 2</string>
+    <string name="idle_title">Connect to CognitiveEMS</string>
+    <string name="idle_subtitle_scan">Scan the QR code on the CognitiveEMS screen</string>
+    <string name="idle_subtitle_start">Press Start to begin, or scan again to change server</string>
+    <string name="focus_hint">SWIPE TO MOVE  •  TAP TO SELECT</string>
+    <string name="server_none">Start unlocks after you scan a server</string>
+    <string name="server_saved">Server  %1$s</string>
+    <string name="permissions_required">Camera and microphone access are required to stream.</string>
+    <string name="server_closed">The server closed the connection.</string>
+    <string name="connect_failed">Couldn\'t connect: %1$s</string>
 </resources>

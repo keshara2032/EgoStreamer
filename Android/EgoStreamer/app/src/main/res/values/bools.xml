@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Show the camera image on screen (phones). Always off on see-through
+         glasses, where the wearer sees the real world directly. -->
     <bool name="show_local_camera_preview">true</bool>
+    <!-- Treat this device as see-through glasses (no camera preview). Vuzix
+         devices are detected automatically; set true to try the glasses mode
+         on a phone. -->
+    <bool name="force_glasses_mode">false</bool>
 </resources>

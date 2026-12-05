@@ -27,14 +27,22 @@ import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import java.util.Locale
 
+/**
+ * Camera capture plus (optionally) one WebRTC session to the server.
+ *
+ * Creating the client starts the camera and the local preview only, which is
+ * what the start page shows behind its buttons. [startSession] then adds the
+ * peer connection and sends the same video track. Each client carries at most
+ * one session; [close] releases everything.
+ */
 class WebRtcClient(
     private val context: Context,
     private val previewView: SurfaceViewRenderer,
-    private val showLocalPreview: Boolean,
-    private val onIceCandidateReady: (IceCandidate) -> Unit,
-    private val onDataMessage: (String) -> Unit,
-    private val onConnectionState: (PeerConnection.PeerConnectionState) -> Unit
+    private val showLocalPreview: Boolean
 ) {
+    private var onIceCandidateReady: (IceCandidate) -> Unit = {}
+    private var onDataMessage: (String) -> Unit = {}
+    private var onConnectionState: (PeerConnection.PeerConnectionState) -> Unit = {}
 
     private val eglBase = EglBase.create()
     private val peerConnectionFactory: PeerConnectionFactory
@@ -66,8 +74,23 @@ class WebRtcClient(
         if (showLocalPreview) {
             setupPreview()
         }
+        startCapture()
+    }
+
+    val hasSession: Boolean
+        get() = peerConnection != null
+
+    fun startSession(
+        onIceCandidateReady: (IceCandidate) -> Unit,
+        onDataMessage: (String) -> Unit,
+        onConnectionState: (PeerConnection.PeerConnectionState) -> Unit
+    ) {
+        if (peerConnection != null) return
+        this.onIceCandidateReady = onIceCandidateReady
+        this.onDataMessage = onDataMessage
+        this.onConnectionState = onConnectionState
         createPeerConnection()
-        startLocalMedia()
+        addLocalTracks()
     }
 
     companion object {
@@ -164,8 +187,7 @@ class WebRtcClient(
         })
     }
 
-    private fun startLocalMedia() {
-        logDeviceAudioSampleRate()
+    private fun startCapture() {
         videoCapturer = createCameraCapturer()
         surfaceTextureHelper = SurfaceTextureHelper.create("CaptureThread", eglBase.eglBaseContext)
         videoSource = peerConnectionFactory.createVideoSource(false)
@@ -180,14 +202,6 @@ class WebRtcClient(
             videoTrack?.addSink(previewView)
         }
 
-        audioSource = peerConnectionFactory.createAudioSource(MediaConstraints())
-        audioTrack = peerConnectionFactory.createAudioTrack("audio_track", audioSource)
-
-        videoSender = peerConnection?.addTrack(videoTrack, listOf("stream"))
-        peerConnection?.addTrack(audioTrack, listOf("stream"))
-        configureVideoTransceiver()
-        applyVideoSenderConstraints("initial")
-
         try {
             videoCapturer?.startCapture(
                 REQUESTED_CAPTURE_WIDTH,
@@ -197,6 +211,17 @@ class WebRtcClient(
         } catch (exc: Exception) {
             Log.e(TAG, "Failed to start capture: ${exc.message}")
         }
+    }
+
+    private fun addLocalTracks() {
+        logDeviceAudioSampleRate()
+        audioSource = peerConnectionFactory.createAudioSource(MediaConstraints())
+        audioTrack = peerConnectionFactory.createAudioTrack("audio_track", audioSource)
+
+        videoSender = peerConnection?.addTrack(videoTrack, listOf("stream"))
+        peerConnection?.addTrack(audioTrack, listOf("stream"))
+        configureVideoTransceiver()
+        applyVideoSenderConstraints("initial")
     }
 
     private fun logDeviceAudioSampleRate() {
@@ -281,16 +306,35 @@ class WebRtcClient(
             videoCapturer?.stopCapture()
         } catch (_: Exception) {
         }
+        if (showLocalPreview) {
+            try {
+                videoTrack?.removeSink(previewView)
+            } catch (_: Exception) {
+            }
+        }
         videoSender = null
+        val pc = peerConnection
+        peerConnection = null
+        if (pc != null) {
+            // The peer connection owns (and disposes) the tracks added to it.
+            pc.close()
+            pc.dispose()
+        } else {
+            // Preview only: the video track was never handed to a connection.
+            videoTrack?.dispose()
+        }
+        videoTrack = null
+        audioTrack = null
         videoCapturer?.dispose()
+        videoCapturer = null
         videoSource?.dispose()
         audioSource?.dispose()
         surfaceTextureHelper?.dispose()
         if (showLocalPreview) {
+            previewView.clearImage()
             previewView.release()
         }
-        peerConnection?.close()
-        peerConnection?.dispose()
+        peerConnectionFactory.dispose()
         eglBase.release()
     }
 
