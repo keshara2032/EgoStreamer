@@ -72,11 +72,17 @@ class WebRtcClient(
 
     companion object {
         private const val TAG = "WebRtcClient"
-        private const val REQUESTED_CAPTURE_WIDTH = 1280
-        private const val REQUESTED_CAPTURE_HEIGHT = 720
+        // The EMS server downsizes every frame to 480x270 for ML and its preview,
+        // so 960x540 still leaves 2x headroom while cutting pixels (and keyframe
+        // size, which matters for aiortc's 128-packet jitter buffer) by ~44% vs 720p.
+        private const val REQUESTED_CAPTURE_WIDTH = 960
+        private const val REQUESTED_CAPTURE_HEIGHT = 540
         private const val REQUESTED_CAPTURE_FPS = 30
-        private const val MIN_VIDEO_BITRATE_BPS = 1_500_000
-        private const val MAX_VIDEO_BITRATE_BPS = 4_000_000
+        // Floor: high enough that libwebrtc starts at full 540p instead of
+        // ramping up from a low resolution. Ceiling: modest, so the stream
+        // doesn't overrun Wi-Fi and trigger loss/keyframe freezes.
+        private const val MIN_VIDEO_BITRATE_BPS = 600_000
+        private const val MAX_VIDEO_BITRATE_BPS = 2_000_000
         private const val HIGH_BITRATE_PRIORITY = 4.0
 
         @Volatile
@@ -320,7 +326,9 @@ class WebRtcClient(
 
         if (parameters.encodings.isEmpty()) return
 
-        parameters.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+        // Under CPU/bandwidth pressure, lower resolution rather than frame rate:
+        // dropped frames show up as stutter, while the server only needs 480x270.
+        parameters.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
         parameters.encodings.forEach { encoding ->
             encoding.minBitrateBps = MIN_VIDEO_BITRATE_BPS
             encoding.maxBitrateBps = MAX_VIDEO_BITRATE_BPS

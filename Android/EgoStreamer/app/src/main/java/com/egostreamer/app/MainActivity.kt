@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.View
@@ -40,6 +42,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Listener {
     private var webRtcClient: WebRtcClient? = null
     private var signalingClient: SignalingClient? = null
     private var isStreaming = false
+    private var wifiLock: WifiManager.WifiLock? = null
     private var serverUrl = ""
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
@@ -92,6 +95,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Listener {
 
     override fun onDestroy() {
         releaseStreamingResources()
+        setWifiLowLatency(false)
         super.onDestroy()
     }
 
@@ -232,6 +236,7 @@ class MainActivity : AppCompatActivity(), SignalingClient.Listener {
             } else {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
+            setWifiLowLatency(isStreaming)
 
             setButtonEnabledState(
                 button = startButton,
@@ -306,6 +311,43 @@ class MainActivity : AppCompatActivity(), SignalingClient.Listener {
             else -> startButton
         }
         target.post { target.requestFocus() }
+    }
+
+    /**
+     * Keep Wi-Fi out of power-save while streaming. In power-save the radio
+     * batches packets, which reaches the server as bursty, stuttering video.
+     * LOW_LATENCY (API 29+) is honoured while the app is foreground with the
+     * screen on, which holds during streaming (FLAG_KEEP_SCREEN_ON).
+     */
+    private fun setWifiLowLatency(enabled: Boolean) {
+        if (enabled) {
+            if (wifiLock?.isHeld == true) return
+            val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                ?: return
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            try {
+                wifiLock = wifiManager.createWifiLock(mode, "EgoStreamer:streaming").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+                Log.i(TAG, "Wi-Fi low-latency lock acquired (mode=$mode)")
+            } catch (exc: Exception) {
+                Log.w(TAG, "Failed to acquire Wi-Fi lock: ${exc.message}")
+                wifiLock = null
+            }
+        } else {
+            try {
+                wifiLock?.takeIf { it.isHeld }?.release()
+            } catch (exc: Exception) {
+                Log.w(TAG, "Failed to release Wi-Fi lock: ${exc.message}")
+            }
+            wifiLock = null
+        }
     }
 
     private fun lockToLandscape() {
