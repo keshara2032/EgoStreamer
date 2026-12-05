@@ -76,8 +76,8 @@ class HudView @JvmOverloads constructor(
     companion object {
         const val REF_HEIGHT = 480f
 
-        /** Boxes vanish if no update arrives for this long (no frozen boxes). */
-        private const val BOX_TTL_MS = 1_500L
+        /** Redraw interval while boxes glide (30 fps: smooth, easy on the glasses' battery). */
+        private const val BOX_GLIDE_FRAME_MS = 33L
         /** The action dims if no confident action arrives for this long. */
         private const val ACTION_STALE_MS = 30_000L
         /** The CPR panel hides when the smartwatch stops reporting. */
@@ -141,8 +141,8 @@ class HudView @JvmOverloads constructor(
         }
 
     private var link = Link.IDLE
-    private var boxes: List<Box> = emptyList()
-    private var boxesAt = 0L
+    /** Steadies boxes between detection results (see BoxTracker). */
+    private val tracker = BoxTracker()
     private var protocol: Field? = null
     private var action: Field? = null
     private val history = ArrayDeque<HistoryEntry>()
@@ -187,8 +187,10 @@ class HudView @JvmOverloads constructor(
     }
 
     fun setBoxes(newBoxes: List<Box>) {
-        boxes = newBoxes
-        boxesAt = SystemClock.uptimeMillis()
+        tracker.update(
+            newBoxes.map { BoxTracker.Measurement(it.label, it.score, it.x, it.y, it.x + it.w, it.y + it.h) },
+            SystemClock.uptimeMillis()
+        )
         invalidate()
     }
 
@@ -226,7 +228,7 @@ class HudView @JvmOverloads constructor(
     }
 
     fun clearSession() {
-        boxes = emptyList()
+        tracker.clear()
         protocol = null
         action = null
         history.clear()
@@ -260,27 +262,33 @@ class HudView @JvmOverloads constructor(
         canvas.save()
         canvas.scale(u, u)
         drawLinkChip(canvas)
+        var boxesMoving = false
         if (streaming) {
-            if (now - boxesAt < BOX_TTL_MS) drawBoxes(canvas)
+            boxesMoving = tracker.step(now)
+            drawBoxes(canvas)
             drawHistory(canvas)
             drawFeedback(canvas, now)
             drawCpr(canvas, now)
         }
         canvas.restore()
 
-        scheduleNextFrame(now)
+        scheduleNextFrame(now, boxesMoving)
     }
 
-    private fun scheduleNextFrame(now: Long) {
+    private fun scheduleNextFrame(now: Long, boxesMoving: Boolean) {
         if (!streaming) return
         val animating = listOfNotNull(protocol, action).any { now - it.changedAt < CHANGE_ANIM_MS }
         if (animating) {
             postInvalidateOnAnimation()
             return
         }
+        if (boxesMoving) {
+            postInvalidateDelayed(BOX_GLIDE_FRAME_MS)
+            return
+        }
         // Wake up exactly when something expires (boxes, CPR) or goes stale.
         var next = Long.MAX_VALUE
-        if (boxes.isNotEmpty() && boxesAt + BOX_TTL_MS > now) next = min(next, boxesAt + BOX_TTL_MS)
+        tracker.expiresAt()?.let { if (it > now) next = min(next, it) }
         if (cpr != null && cprAt + CPR_TTL_MS > now) next = min(next, cprAt + CPR_TTL_MS)
         action?.let { if (it.updatedAt + ACTION_STALE_MS > now) next = min(next, it.updatedAt + ACTION_STALE_MS) }
         if (next != Long.MAX_VALUE) postInvalidateDelayed(next - now + 16)
@@ -337,15 +345,16 @@ class HudView @JvmOverloads constructor(
         } else {
             vl = 0f; vt = 0f; vw = refW; vh = REF_HEIGHT
         }
-        for (box in boxes) {
-            val x1 = vl + box.x.coerceIn(0f, 1f) * vw
-            val y1 = vt + box.y.coerceIn(0f, 1f) * vh
-            val x2 = vl + (box.x + box.w).coerceIn(0f, 1f) * vw
-            val y2 = vt + (box.y + box.h).coerceIn(0f, 1f) * vh
+        for (track in tracker.visible()) {
+            val b = track.shown
+            val x1 = vl + b[0].coerceIn(0f, 1f) * vw
+            val y1 = vt + b[1].coerceIn(0f, 1f) * vh
+            val x2 = vl + b[2].coerceIn(0f, 1f) * vw
+            val y2 = vt + b[3].coerceIn(0f, 1f) * vh
             if (x2 - x1 < 6f || y2 - y1 < 6f) continue
-            val color = classColor(box.label)
-            drawBrackets(canvas, x1, y1, x2, y2, color)
-            drawBoxLabel(canvas, x1, y1, box, color)
+            val color = classColor(track.label)
+            drawBrackets(canvas, x1, y1, x2, y2, color, track.alpha)
+            drawBoxLabel(canvas, x1, y1, track.label, track.score, color, track.alpha)
         }
     }
 
@@ -353,7 +362,7 @@ class HudView @JvmOverloads constructor(
      * Corner brackets instead of a full rectangle: marks the object without
      * caging it, so large boxes (the manikin) don't clutter the view.
      */
-    private fun drawBrackets(canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, color: Int) {
+    private fun drawBrackets(canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, color: Int, alpha: Float) {
         val len = (0.22f * min(x2 - x1, y2 - y1)).coerceIn(10f, 28f)
         var i = 0
         fun seg(ax: Float, ay: Float, bx: Float, by: Float) {
@@ -363,28 +372,28 @@ class HudView @JvmOverloads constructor(
         seg(x2, y1, x2 - len, y1); seg(x2, y1, x2, y1 + len)
         seg(x1, y2, x1 + len, y2); seg(x1, y2, x1, y2 - len)
         seg(x2, y2, x2 - len, y2); seg(x2, y2, x2, y2 - len)
-        stroke.color = withAlpha(BLACK, 0.35f)
+        stroke.color = withAlpha(BLACK, 0.35f * alpha)
         stroke.strokeWidth = 6f
         canvas.drawLines(lines, 0, i, stroke)
-        stroke.color = color
+        stroke.color = withAlpha(color, alpha)
         stroke.strokeWidth = 3f
         canvas.drawLines(lines, 0, i, stroke)
     }
 
-    private fun drawBoxLabel(canvas: Canvas, x1: Float, y1: Float, box: Box, color: Int) {
-        val name = HudText.prettyObject(box.label)
-        val label = if (name.isEmpty()) "${(box.score * 100).roundToInt()}%"
-        else "$name  ${(box.score * 100).roundToInt()}%"
-        setText(14f, color, tfBold)
+    private fun drawBoxLabel(canvas: Canvas, x1: Float, y1: Float, rawLabel: String, score: Float, color: Int, alpha: Float) {
+        val name = HudText.prettyObject(rawLabel)
+        val percent = (score * 100).roundToInt().coerceIn(0, 100)
+        val label = if (name.isEmpty()) "$percent%" else "$name  $percent%"
+        setText(14f, withAlpha(color, alpha), tfBold)
         val w = text.measureText(label) + 18f
         val h = 22f
         val left = x1.coerceAtMost(refW - w - 4f).coerceAtLeast(4f)
         // Above the box; inside it when the box touches the top edge.
         val top = if (y1 - h - 4f >= 2f) y1 - h - 4f else y1 + 4f
         rect.set(left, top, left + w, top + h)
-        fill.color = withAlpha(BLACK, 0.55f)
+        fill.color = withAlpha(BLACK, 0.55f * alpha)
         canvas.drawRoundRect(rect, h / 2f, h / 2f, fill)
-        stroke.color = color
+        stroke.color = withAlpha(color, alpha)
         stroke.strokeWidth = 1.5f
         canvas.drawRoundRect(rect, h / 2f, h / 2f, stroke)
         canvas.drawText(label, left + 9f, baselineFor(top + h / 2f), text)

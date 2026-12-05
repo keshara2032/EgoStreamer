@@ -74,7 +74,7 @@ class MainActivity : AppCompatActivity() {
     private val disarmStop = Runnable { setStopArmed(false) }
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
     private val isGlasses by lazy {
-        // Testing on a phone: adb shell am start -n com.egostreamer.app/.MainActivity --ez force_glasses true
+        // Testing on a phone: adb shell am start -S -n com.egostreamer.app/.MainActivity --ez force_glasses true
         DeviceProfile.isSeeThroughGlasses(
             resources.getBoolean(R.bool.force_glasses_mode) || intent.getBooleanExtra("force_glasses", false)
         )

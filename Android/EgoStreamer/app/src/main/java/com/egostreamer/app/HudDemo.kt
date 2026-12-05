@@ -5,10 +5,11 @@ import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.sin
+import kotlin.random.Random
 
 /**
  * Scripted CPR scenario for previewing the HUD without a server:
- *   adb shell am start -n com.egostreamer.app/.MainActivity --ez hud_demo true
+ *   adb shell am start -S -n com.egostreamer.app/.MainActivity --ez hud_demo true
  * Messages go through the same parser as real data-channel messages.
  */
 class HudDemo(
@@ -18,6 +19,7 @@ class HudDemo(
 ) {
     private val startedAt = SystemClock.uptimeMillis()
     private var step = -1
+    private val noise = Random(7)
 
     private val script = listOf(
         0.0 to feedback(action = "check_responsiveness (0.71)", protocol = "Cardiac Arrest (0.58)"),
@@ -64,11 +66,15 @@ class HudDemo(
             .put("cpr", JSONObject().put("rate", rate).put("depth", depth)).toString()
     }
 
-    /** Boxes from a real DETR frame (1280x720), with a little jitter. */
+    /**
+     * Boxes from a real DETR frame (1280x720), made as noisy as live DETR
+     * output — jitter, dropouts, duplicate hand boxes, one-off false
+     * detections — so the demo shows what the HUD's box tracker smooths out.
+     */
     private fun boxes(t: Double): String {
         fun box(label: String, score: Double, x1: Double, y1: Double, x2: Double, y2: Double, wobble: Double): JSONObject {
-            val dx = wobble * sin(t * 2.1)
-            val dy = wobble * sin(t * 1.7 + 1)
+            val dx = wobble * sin(t * 2.1) + noise.nextDouble(-8.0, 8.0)
+            val dy = wobble * sin(t * 1.7 + 1) + noise.nextDouble(-8.0, 8.0)
             return JSONObject()
                 .put("x", (x1 + dx) / 1280).put("y", (y1 + dy) / 720)
                 .put("w", (x2 - x1) / 1280).put("h", (y2 - y1) / 720)
@@ -76,8 +82,11 @@ class HudDemo(
         }
         val list = JSONArray()
             .put(box("dummy", 0.89, 164.0, 187.0, 879.0, 462.0, 3.0))
-            .put(box("hands", 0.99, 531.0, 199.0, 751.0, 400.0, if (t in 10.0..20.0) 10.0 else 4.0))
-        if (t < 10.0) list.put(box("defib pads", 0.84, 600.0, 240.0, 700.0, 330.0, 2.0))
+        val handWobble = if (t in 10.0..20.0) 10.0 else 4.0
+        if (noise.nextDouble() > 0.2) list.put(box("hands", 0.99, 531.0, 199.0, 751.0, 400.0, handWobble))
+        if (noise.nextDouble() < 0.15) list.put(box("hands", 0.81, 545.0, 215.0, 740.0, 395.0, handWobble))
+        if (noise.nextDouble() < 0.05) list.put(box("bvm", 0.72, 900.0, 80.0, 1010.0, 170.0, 0.0))
+        if (t < 10.0 && noise.nextDouble() > 0.25) list.put(box("defib pads", 0.84, 600.0, 240.0, 700.0, 330.0, 2.0))
         return JSONObject().put("type", "bbox").put("boxes", list).toString()
     }
 }
